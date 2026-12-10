@@ -102,6 +102,9 @@ class Type {
         const cps = [...c].map((x) => x.codePointAt(0)).filter((x) => x !== 0xFE0F && x !== 0xFE0E);
         const has = (f) => cps.every((x) => f.hasGlyphForCodePoint(x));
         if (isFlag(c) && this.standard.layout(c).glyphs.length === 1) return { font: this.standard, w: 2, flag: true };
+        // A Claudemoji: the Claude sun (✻ or 🌞), ZWJ, a face.
+        if (/^(?:\u273B|\u{1F31E})\uFE0F?\u200D/u.test(c) && this.claude.layout(c).glyphs.length === 1) return { font: this.claude, w: 2 };
+        if (cps.every((x) => x >= 0x590 && x <= 0x5FF) && has(this.hebrew)) return { font: this.hebrew, w: 1, natural: true };
         if (has(this.claude) && !has(this.mono)) return { font: this.claude, w: 2 };
         if (has(this.mono)) return { font: this.mono, w: 1 };
         if (has(this.claude)) return { font: this.claude, w: 2 };
@@ -111,7 +114,15 @@ class Type {
         }
         return { font: this.mono, w: 1 };   // .notdef, visibly
     }
-    clusters(s) { return [...this.seg.segment(s)].map((x) => ({ c: x.segment, ...this.pick(x.segment) })); }
+    clusters(s) {
+        // ✻ isn't an emoji to Unicode, so its graphemes break at the ZWJ: join across a ZWJ ourselves.
+        const segs = [];
+        for (const { segment } of this.seg.segment(s)) {
+            if (segs.length && (segs.at(-1).endsWith('\u200D') || segment.startsWith('\u200D'))) segs[segs.length - 1] += segment;
+            else segs.push(segment);
+        }
+        return segs.map((c) => ({ c, ...this.pick(c) }));
+    }
     width(s) { return this.clusters(s).reduce((n, x) => n + x.w, 0); }
     pad(s, n, align = 'left') {
         const gap = Math.max(0, n - this.width(s));
@@ -140,6 +151,9 @@ class Type {
                 if (cl.font === this.mono) {
                     const g = mono.glyphForCodePoint(cl.c.codePointAt(0));
                     cv.use(cv.glyph(mono, g), cx, y + this.baseline * k, FS * k / mono.unitsPerEm, color || t.fg);
+                } else if (cl.natural) {   // a letter at its own size, centred in its cell, on the line's baseline
+                    const g = cl.font.layout(cl.c).glyphs[0], s = FS * 1.2 * k / cl.font.unitsPerEm;
+                    cv.use(cv.glyph(cl.font, g), cx + (cw - g.advanceWidth * s) / 2, y + this.baseline * k, s, color || t.fg);
                 } else this.wide(cv, cl, cx, y, cw, ch, t, color);
             }
             col += cl.w;
@@ -172,7 +186,8 @@ const PIX = {
     I: ['###', '.#.', '.#.', '.#.', '###'], L: ['#..', '#..', '#..', '#..', '###'], M: ['#...#', '##.##', '#.#.#', '#...#', '#...#'],
     N: ['#..#', '##.#', '#.##', '#..#', '#..#'], O: ['###', '#.#', '#.#', '#.#', '###'], P: ['##.', '#.#', '##.', '#..', '#..'],
     R: ['##.', '#.#', '##.', '#.#', '#.#'], S: ['.##', '#..', '.#.', '..#', '##.'], T: ['###', '.#.', '.#.', '.#.', '.#.'],
-    U: ['#.#', '#.#', '#.#', '#.#', '###'], ' ': ['.', '.', '.', '.', '.'],
+    U: ['#.#', '#.#', '#.#', '#.#', '###'], H: ['#.#', '#.#', '###', '#.#', '#.#'], Z: ['###', '..#', '.#.', '#..', '###'],
+    '.': ['.', '.', '.', '.', '#'], ' ': ['.', '.', '.', '.', '.'],
 };
 function pixelWord(word) {
     const rows = ['', '', '', '', '', ''];
@@ -212,8 +227,10 @@ function windowSVG(T, theme, { title, cols, rows, label }) {
     rows.forEach((row, i) => {
         const k = row.k || 1;
         const n = Math.floor(cols / k);
-        const text = T.pad(row.text, n, row.center ? 'center' : row.right ? 'right' : 'left');
-        T.line(cv, text, border + pad, y, k, t, { bold: row.bold });
+        if (row.center) {   // centred to the pixel, not to the cell
+            const tw = T.width(row.text) * T.cellW * k;
+            T.line(cv, row.text, border + pad + (innerW - tw) / 2, y, k, t, { bold: row.bold });
+        } else T.line(cv, T.pad(row.text, n, row.right ? 'right' : 'left'), border + pad, y, k, t, { bold: row.bold });
         y += heights[i];
     });
     return cv.svg(W + shadow, H + shadow, label);
@@ -249,37 +266,31 @@ async function blogWindow(T) {
         rows: [
             ...headline('PELMENIBOILER'),
             blank,
-            ...frame(T, [{ text: `latest posts${' '.repeat(4)}rss: ${SITE.replace('https://', '')}/rss/` }, { text: '' }, ...posts], COLS),
+            ...frame(T, posts, COLS),
         ],
     };
 }
 
 async function claudeWindow(T, rel, faces) {
-    const per = COLS / 4;   // faces at twice the size: two cells each
-    const rows = [];
-    for (let i = 0; i < faces.length; i += per) rows.push({ text: faces.slice(i, i + per).join(''), k: 2, center: true });
+    const rows = grid(faces, 3);
     return {
         name: 'claude-emoji', title: 'CLAUDE.otf — pelmeniboiler/claude-emoji',
-        label: `CLAUDE: Cute Little Avatars, Unicode, Dichromatic Emoticons. ${faces.length} faces, ${rel.tag}.`,
+        label: 'CLAUDE: Cute Little Avatars, Unicode, Dichromatic Emoticons',
         cols: COLS,
         rows: [
             ...headline('CLAUDE'),
             { text: 'Cute Little Avatars, Unicode, Dichromatic Emoticons', center: true },
             blank,
             ...rows,
-            blank,
-            ...frame(T, [{ text: `${faces.length} faces · ${rel.tag} · ${heb(rel.date)} · the Claude sun wearing any face` }], COLS),
         ],
     };
 }
 
 async function standardWindow(T, rel, flags) {
-    const per = COLS / 4;
-    const rows = [];
-    for (let i = 0; i < flags.length; i += per) rows.push({ text: flags.slice(i, i + per).join(''), k: 2, center: true });
+    const rows = grid(flags);
     return {
         name: 'standard-flags', title: 'Standard-Mini.otf — pelmeniboiler/standard-flags',
-        label: `Standard: Standard Typeface Alternative Non-color Display Approach for Regional Designators. ${rel.tag}.`,
+        label: 'Standard: Standard Typeface Alternative Non-color Display Approach for Regional Designators',
         cols: COLS,
         rows: [
             ...headline('STANDARD'),
@@ -287,9 +298,61 @@ async function standardWindow(T, rel, flags) {
             { text: 'Approach for Regional Designators', center: true },
             blank,
             ...rows,
-            blank,
-            ...frame(T, [{ text: `${flags.length} of its flags · ${rel.tag} · ${heb(rel.date)} · two colours and hatching` }], COLS),
         ],
+    };
+}
+
+// Emoji or flags at k times the size, two cells each, in as few rows as fit, the rows as even as they can be.
+function grid(items, k = 2) {
+    const most = Math.floor(COLS / (2 * k)), n = Math.ceil(items.length / most), per = Math.ceil(items.length / n);
+    const rows = [];
+    for (let i = 0; i < items.length; i += per) rows.push({ text: items.slice(i, i + per).join(''), k, center: true });
+    return rows;
+}
+
+// The app's dial in ASCII: the hours in Hebrew letters, א at the top and on round to the left, as on the clock.
+function dial(T) {
+    const w = T.cellW, h = T.cellH, R = 7.3 * h;
+    const cols = 2 * Math.ceil(R / w) + 3, rows = 2 * Math.ceil(R / h) + 1;
+    const cx = (cols - 1) / 2, cy = (rows - 1) / 2;
+    const g = Array.from({ length: rows }, () => Array(cols).fill(' '));
+    // Row by row, the cells the circle passes through between the row's top edge and its bottom edge.
+    const at = (dy) => (Math.abs(dy) >= R ? 0 : Math.sqrt(R * R - dy * dy) / w);
+    for (let y = 0; y < rows; y++) {
+        const top = (cy - y + 0.5) * h, bot = (cy - y - 0.5) * h;
+        if (Math.min(Math.abs(top), Math.abs(bot)) > R && Math.sign(top) === Math.sign(bot)) continue;
+        const a = at(top), b = at(bot), upper = cy - y > 0;
+        const lo = Math.round(Math.min(a, b)), hi = Math.round(Math.max(a, b));
+        for (let c = lo; c <= hi; c++) {
+            const flat = hi > lo, steep = Math.abs(a - b) < 0.35;
+            const right = flat ? '-' : steep ? '|' : upper ? '\\' : '/', left = flat ? '-' : steep ? '|' : upper ? '/' : '\\';
+            g[y][Math.round(cx + c)] = right;
+            g[y][Math.round(cx - c)] = left;
+        }
+    }
+    const HOURS = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ז', 'ח', 'ט', 'י', 'יא', 'יב'];
+    HOURS.forEach((num, i) => {
+        const th = (90 + 30 * i) * Math.PI / 180;
+        const x = Math.round(cx + Math.cos(th) * R * 0.74 / w), y = Math.round(cy - Math.sin(th) * R * 0.74 / h);
+        const letters = [...num].reverse();   // right to left
+        letters.forEach((l, j) => { g[y][x - (letters.length >> 1) + j] = l; });
+    });
+    // The hand, on the hour of ה.
+    const th = (90 + 30 * 4) * Math.PI / 180;
+    for (let t = 0.12; t <= 0.5; t += 0.02) {
+        const x = Math.round(cx + Math.cos(th) * R * t / w), y = Math.round(cy - Math.sin(th) * R * t / h);
+        g[y][x] = '/';
+    }
+    g[Math.round(cy)][Math.round(cx)] = '●';
+    return g.map((row) => ({ text: row.join(''), center: true }));
+}
+
+function shaonWindow(T) {
+    return {
+        name: 'shaon-zmanim', title: 'shaon.zmanim.apk — pelmeniboiler/shaon-zmanim',
+        label: 'shaon.zmanim: the clock of proportional hours',
+        cols: COLS,
+        rows: [...headline('SHAON.ZMANIM'), blank, ...dial(T)],
     };
 }
 
@@ -299,19 +362,15 @@ function decode(s) {
         .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim();
 }
 
-// Every flag the font draws, as the sequence that asks for it; a fixed sample of them, spread over the alphabet.
-function flagsOf(font, n) {
-    const seqs = [];
+// The countries whose tap water is safe to drink (Wendy's pick for the window), in the alphabet's order.
+const TAP_WATER = 'ad at au be ca ch cy cz de dk ee es fi fr gb gr hr hu ie il is it jp kr li lt lu lv mc mt nl no nz pl pt se sg si sk sm us va';
+function flagsOf(font) {
     const RI = (ch) => String.fromCodePoint(0x1F1E6 + ch.charCodeAt(0) - 97);
-    const TAG = (ch) => String.fromCodePoint(0xE0000 + ch.charCodeAt(0));
-    for (let id = 0; id < font.numGlyphs; id++) {
-        const name = font.getGlyph(id).name || '';
-        const m = name.match(/^flag_([a-z]{2})$/);
-        if (m) seqs.push([...m[1]].map(RI).join(''));
-    }
-    const ok = seqs.filter((s) => font.layout(s).glyphs.length === 1).sort();
-    const step = ok.length / n;
-    return Array.from({ length: Math.min(n, ok.length) }, (_, i) => ok[Math.floor(i * step)]);
+    return TAP_WATER.split(' ').map((cc) => [...cc].map(RI).join('')).filter((s) => {
+        const run = font.layout(s);
+        if (run.glyphs.length === 1 && run.glyphs[0].id) return true;
+        throw new Error(`Standard has no flag for ${s}`);
+    });
 }
 
 // ── main ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -321,13 +380,14 @@ const T = new Type({
     mono: open(await cached('DejaVuSansMono.ttf', 'https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSansMono.ttf')),
     monoBold: open(await cached('DejaVuSansMono-Bold.ttf', 'https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSansMono-Bold.ttf')),
     symbols: open(await cached('Symbola-ModifiedNoRI.ttf', `${SITE}/styles/fonts/Symbola-ModifiedNoRI.ttf`)),
+    hebrew: open(await cached('FrankRuhl.ttf', `${SITE}/styles/fonts/FrankRuhl.ttf`)),   // the app's letters
     claude: open(await releaseFile(claudeRel, 'dist/CLAUDE.otf')),
     standard: open(await releaseFile(standardRel, 'dist/Standard-Mini.otf')),   // the cut for small sizes
 });
-const faces = JSON.parse(await releaseFile(claudeRel, 'dist/CLAUDE.json')).faces.map((cp) => String.fromCodePoint(cp));
-const flags = flagsOf(T.standard, 76);
+const faces = JSON.parse(await releaseFile(claudeRel, 'dist/CLAUDE.json')).faces.map((cp) => `\u273B\u200D${String.fromCodePoint(cp)}`);
+const flags = flagsOf(T.standard);
 
-const windows = [await blogWindow(T), await claudeWindow(T, claudeRel, faces), await standardWindow(T, standardRel, flags)];
+const windows = [await blogWindow(T), shaonWindow(T), await claudeWindow(T, claudeRel, faces), await standardWindow(T, standardRel, flags)];
 await fs.mkdir(OUT, { recursive: true });
 for (const w of windows) {
     for (const theme of Object.keys(THEMES)) {
