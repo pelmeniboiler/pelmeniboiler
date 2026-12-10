@@ -1,0 +1,8 @@
+{
+  "name": "pelmeniboiler-profile",
+  "private": true,
+  "type": "module",
+  "description": "Draws the profile README's windows from the fonts' latest releases.",
+  "scripts": { "build": "node build/readme.mjs" },
+  "dependencies": { "fontkit": "^2.0.4" }
+}
