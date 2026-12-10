@@ -1,0 +1,38 @@
+# Redraws the README's windows (art/*.svg) every day, from the fonts' latest releases and the blog's feed,
+# and commits them if anything changed. Run it by hand from the Actions tab to redraw at once.
+name: Redraw the README
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['build/**', 'package.json', 'package-lock.json', '.github/workflows/readme.yml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: readme
+  cancel-in-progress: false
+
+jobs:
+  draw:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Commit the windows if they changed
+        run: |
+          git add art
+          if git diff --cached --quiet; then echo "No change."; exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898299+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Redraw the README windows'
+          git push
