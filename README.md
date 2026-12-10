@@ -8,4 +8,6 @@
 
 <a href="https://github.com/pelmeniboiler/standard-flags"><picture><source media="(prefers-color-scheme: dark)" srcset="art/standard-flags-dark.svg"><img src="art/standard-flags-light.svg" width="724" alt="Standard: Standard Typeface Alternative Non-color Display Approach for Regional Designators"></picture></a>
 
+<a href="https://github.com/pelmeniboiler/selyodka"><picture><source media="(prefers-color-scheme: dark)" srcset="art/selyodka-dark.svg"><img src="art/selyodka-light.svg" width="724" alt="Selyodka: a pixel serif for Latin, Cyrillic, Hebrew and Graflect"></picture></a>
+
 </div>
