@@ -10,7 +10,7 @@
 // and its Dark theme, each only its two colours; the README picks one with <picture> by GitHub's theme.
 //
 //   npm run build        writes art/*.svg
-//   LOCAL_FONTS=dir      takes CLAUDE.otf, CLAUDE.json and Standard.otf from dir instead of the releases
+//   LOCAL_FONTS=dir      takes CLAUDE.otf, CLAUDE.json, Standard-Mini.otf and Selyodka.ttf from dir instead of the releases
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -187,6 +187,7 @@ const PIX = {
     N: ['#..#', '##.#', '#.##', '#..#', '#..#'], O: ['###', '#.#', '#.#', '#.#', '###'], P: ['##.', '#.#', '##.', '#..', '#..'],
     R: ['##.', '#.#', '##.', '#.#', '#.#'], S: ['.##', '#..', '.#.', '..#', '##.'], T: ['###', '.#.', '.#.', '.#.', '.#.'],
     U: ['#.#', '#.#', '#.#', '#.#', '###'], H: ['#.#', '#.#', '###', '#.#', '#.#'], Z: ['###', '..#', '.#.', '#..', '###'],
+    K: ['#.#', '#.#', '##.', '#.#', '#.#'], Y: ['#.#', '#.#', '.#.', '.#.', '.#.'],
     '.': ['.', '.', '.', '.', '#'], ' ': ['.', '.', '.', '.', '.'],
 };
 function pixelWord(word) {
@@ -213,7 +214,7 @@ function windowSVG(T, theme, { title, cols, rows, label }) {
     const cv = new Canvas();
     const pad = 14, bar = 30, border = 2, shadow = 6;
     const innerW = cols * T.cellW;
-    const heights = rows.map((row) => T.cellH * (row.k || 1));
+    const heights = rows.map((row) => (row.sel ? row.px : T.cellH * (row.k || 1)));
     const W = innerW + 2 * pad + 2 * border, H = bar + heights.reduce((a, b) => a + b, 0) + 2 * pad + 2 * border;
     cv.rect(shadow, shadow, W, H, `fill="${t.fg}"`);
     cv.rect(border / 2, border / 2, W - border, H - border, `fill="${t.bg}" stroke="${t.fg}" stroke-width="${border}"`);
@@ -227,13 +228,28 @@ function windowSVG(T, theme, { title, cols, rows, label }) {
     rows.forEach((row, i) => {
         const k = row.k || 1;
         const n = Math.floor(cols / k);
-        if (row.center) {   // centred to the pixel, not to the cell
+        if (row.sel) selyodkaLine(cv, T.selyodka, row, border + pad, y, innerW, t);
+        else if (row.center) {   // centred to the pixel, not to the cell
             const tw = T.width(row.text) * T.cellW * k;
             T.line(cv, row.text, border + pad + (innerW - tw) / 2, y, k, t, { bold: row.bold });
         } else T.line(cv, T.pad(row.text, n, row.right ? 'right' : 'left'), border + pad, y, k, t, { bold: row.bold });
         y += heights[i];
     });
     return cv.svg(W + shadow, H + shadow, label);
+}
+
+// A line in Selyodka, centred, at a whole number of its pixels (24 to the em), so every pixel lands on one.
+function selyodkaLine(cv, font, { sel, px, rtl }, x, y, w, t) {
+    const run = font.layout(sel, undefined, undefined, undefined, rtl ? 'rtl' : 'ltr');
+    const s = px / font.unitsPerEm;
+    const total = run.positions.reduce((n, p) => n + p.xAdvance, 0) * s;
+    let pen = x + Math.round((w - total) / 2);
+    const base = y + Math.round(font.ascent * s);   // 20 of the line's 24 pixels above the baseline
+    run.glyphs.forEach((g, i) => {
+        const p = run.positions[i];
+        if (g.path.commands.length) cv.use(cv.glyph(font, g), pen + p.xOffset * s, base - p.yOffset * s, s, t.fg);
+        pen += p.xAdvance * s;
+    });
 }
 
 // ── the windows ───────────────────────────────────────────────────────────────────────────────────────────
@@ -310,6 +326,26 @@ function grid(items, k = 2) {
     return rows;
 }
 
+// Selyodka, Wendy's first font (2022; 2.000 in December 2026), in itself: a pangram in each script it draws,
+// and Graflect's "Welcome to my page!" as the site says it.
+function selyodkaWindow() {
+    const GRAFLECT = '\uECE7\uECD1\uECD9\uECC3\uECD7\uECE5 \uECD3\uECDF \uECE5\uECD4 \uECEB\uECD8\uECC0!';
+    return {
+        name: 'selyodka', title: 'Selyodka.ttf — pelmeniboiler/selyodka',
+        label: 'Selyodka: a pixel serif for Latin, Cyrillic, Hebrew and Graflect',
+        cols: COLS,
+        rows: [
+            ...headline('SELYODKA'),
+            { text: 'A pixel serif: Latin, Cyrillic, Hebrew and Graflect', center: true },
+            blank,
+            { sel: 'The quick brown fox jumps over the lazy dog.', px: 24 },
+            { sel: 'Съешь же ещё этих мягких французских булок, да выпей чаю.', px: 24 },
+            { sel: 'דג סקרן שט בים מאוכזב ולפתע מצא חברה', px: 24, rtl: true },
+            { sel: GRAFLECT, px: 24 },
+        ],
+    };
+}
+
 // The app's dial in ASCII: the hours in Hebrew letters, א at the top and on round to the left, as on the clock.
 function dial(T) {
     const w = T.cellW, h = T.cellH, R = 7.3 * h;
@@ -374,7 +410,7 @@ function flagsOf(font) {
 }
 
 // ── main ──────────────────────────────────────────────────────────────────────────────────────────────────
-const [claudeRel, standardRel] = await Promise.all([latestRelease('pelmeniboiler/claude-emoji'), latestRelease('pelmeniboiler/standard-flags')]);
+const [claudeRel, standardRel, selyodkaRel] = await Promise.all(['claude-emoji', 'standard-flags', 'selyodka'].map((p) => latestRelease(`pelmeniboiler/${p}`)));
 const open = (buf) => fontkit.create(buf);
 const T = new Type({
     mono: open(await cached('DejaVuSansMono.ttf', 'https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSansMono.ttf')),
@@ -383,11 +419,12 @@ const T = new Type({
     hebrew: open(await cached('FrankRuhl.ttf', `${SITE}/styles/fonts/FrankRuhl.ttf`)),   // the app's letters
     claude: open(await releaseFile(claudeRel, 'dist/CLAUDE.otf')),
     standard: open(await releaseFile(standardRel, 'dist/Standard-Mini.otf')),   // the cut for small sizes
+    selyodka: open(await releaseFile(selyodkaRel, 'dist/Selyodka.ttf')),
 });
 const faces = JSON.parse(await releaseFile(claudeRel, 'dist/CLAUDE.json')).faces.map((cp) => `\u273B\u200D${String.fromCodePoint(cp)}`);
 const flags = flagsOf(T.standard);
 
-const windows = [await blogWindow(T), shaonWindow(T), await claudeWindow(T, claudeRel, faces), await standardWindow(T, standardRel, flags)];
+const windows = [await blogWindow(T), shaonWindow(T), await claudeWindow(T, claudeRel, faces), await standardWindow(T, standardRel, flags), selyodkaWindow()];
 await fs.mkdir(OUT, { recursive: true });
 for (const w of windows) {
     for (const theme of Object.keys(THEMES)) {
