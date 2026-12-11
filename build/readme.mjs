@@ -241,6 +241,9 @@ function windowSVG(T, theme, { title, cols, rows, label }) {
 // A line in Selyodka, centred, at a whole number of its pixels (24 to the em), so every pixel lands on one.
 function selyodkaLine(cv, font, { sel, px, rtl }, x, y, w, t) {
     const run = font.layout(sel, undefined, undefined, undefined, rtl ? 'rtl' : 'ltr');
+    // fontkit puts a right-to-left run in visual order only when the font has OpenType layout for its script
+    // (Selyodka 2.000 had none): if the glyphs still come in the order they're typed, turn them round.
+    if (rtl && run.glyphs[0]?.codePoints[0] === sel.codePointAt(0)) { run.glyphs.reverse(); run.positions.reverse(); }
     const s = px / font.unitsPerEm;
     const total = run.positions.reduce((n, p) => n + p.xAdvance, 0) * s;
     let pen = x + Math.round((w - total) / 2);
